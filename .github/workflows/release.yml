@@ -6,7 +6,7 @@ on:
       - published
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-release-assets:
@@ -53,17 +53,23 @@ jobs:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: 0
+          ARCHIVE_NAME: ${{ steps.names.outputs.archive_name }}
+          BINARY_PATH: ${{ steps.names.outputs.binary_path }}
+          ARCHIVE_PATH: ${{ steps.names.outputs.archive_path }}
         run: |
-          mkdir -p "dist/${{ steps.names.outputs.archive_name }}"
-          go build -o "${{ steps.names.outputs.binary_path }}" ./cmd/worm-game
-          cp README.md LICENSE "dist/${{ steps.names.outputs.archive_name }}/"
-          tar -C dist -czf "${{ steps.names.outputs.archive_path }}" "${{ steps.names.outputs.archive_name }}"
+          mkdir -p "dist/${ARCHIVE_NAME}"
+          go build -o "${BINARY_PATH}" ./cmd/worm-game
+          cp README.md LICENSE "dist/${ARCHIVE_NAME}/"
+          tar -C dist -czf "${ARCHIVE_PATH}" "${ARCHIVE_NAME}"
 
       - name: Generate SBOM with Syft
+        env:
+          BINARY_PATH: ${{ steps.names.outputs.binary_path }}
+          SBOM_PATH: ${{ steps.names.outputs.sbom_path }}
         run: >
           ${{ steps.syft.outputs.cmd }}
-          ${{ steps.names.outputs.binary_path }}
-          -o spdx-json=${{ steps.names.outputs.sbom_path }}
+          "${BINARY_PATH}"
+          -o "spdx-json=${SBOM_PATH}"
 
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v7
@@ -75,6 +81,8 @@ jobs:
           if-no-files-found: error
 
   publish-release-assets:
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     needs: build-release-assets
 
@@ -116,9 +124,10 @@ jobs:
 
       - name: Append asset list to release notes
         env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view "${{ github.event.release.tag_name }}" --repo "${GITHUB_REPOSITORY}" --json body --jq '.body' > current-release-body.md
+          gh release view "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" --json body --jq '.body' > current-release-body.md
           awk '/^## Release Assets$/ { exit } { print }' current-release-body.md > base-release-body.md
           cat base-release-body.md release-assets.md > updated-release-body.md
-          gh release edit "${{ github.event.release.tag_name }}" --repo "${GITHUB_REPOSITORY}" --notes-file updated-release-body.md
+          gh release edit "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" --notes-file updated-release-body.md
